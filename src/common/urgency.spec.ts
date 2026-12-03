@@ -1,68 +1,32 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { DrizzleDb } from '../database/types.js';
-import { CompetitionsService } from './competitions.service.js';
+import { describe, expect, it } from 'vitest';
+import { withUrgency } from './urgency.js';
 
-describe('CompetitionsService', () => {
-  const mockDb = {
-    select: vi.fn(),
-  } as unknown as DrizzleDb;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-  const service = new CompetitionsService(mockDb);
+describe('withUrgency (FR-3 Countdown Timer)', () => {
+  const now = Date.UTC(2026, 10, 16, 7, 0, 0);
 
   it('marks competitions with deadline < 3 days as urgent (red)', () => {
-    const now = Date.now();
-    const twoDaysLater = new Date(now + 2 * 24 * 60 * 60 * 1000);
-
-    const enriched = service.enrichWithUrgency({
-      id: 1,
-      title: 'GEMASTIK XVII',
-      organizer: 'BPTI',
-      category: 'UI/UX',
-      level: 'Nasional',
-      description: 'Lomba UI/UX Nasional',
-      requirements: [],
-      requiredSkills: ['Figma'],
-      prizePool: 'Rp 30.000.000',
-      registrationUrl: null,
-      posterUrl: null,
-      deadline: twoDaysLater,
-      teamSizeMin: 3,
-      teamSizeMax: 3,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
+    const enriched = withUrgency({ deadline: new Date(now + 2 * DAY_MS) }, now);
     expect(enriched.isUrgent).toBe(true);
+    expect(enriched.isExpired).toBe(false);
     expect(enriched.urgencyColor).toBe('red');
     expect(enriched.daysRemaining).toBe(2);
+    expect(enriched.hoursRemaining).toBe(48);
   });
 
   it('marks competitions with deadline >= 3 days as non-urgent (goldenrod)', () => {
-    const now = Date.now();
-    const sevenDaysLater = new Date(now + 7 * 24 * 60 * 60 * 1000);
-
-    const enriched = service.enrichWithUrgency({
-      id: 2,
-      title: 'INBCC',
-      organizer: 'FEB UI',
-      category: 'Business Case',
-      level: 'Nasional',
-      description: 'Lomba Business Case Nasional',
-      requirements: [],
-      requiredSkills: ['Pitching'],
-      prizePool: 'Rp 20.000.000',
-      registrationUrl: null,
-      posterUrl: null,
-      deadline: sevenDaysLater,
-      teamSizeMin: 3,
-      teamSizeMax: 3,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-
+    const enriched = withUrgency({ deadline: new Date(now + 7 * DAY_MS) }, now);
     expect(enriched.isUrgent).toBe(false);
     expect(enriched.urgencyColor).toBe('goldenrod');
     expect(enriched.daysRemaining).toBe(7);
   });
-});
 
+  it('marks competitions past their deadline as expired (gray), never urgent', () => {
+    const enriched = withUrgency({ deadline: new Date(now - DAY_MS) }, now);
+    expect(enriched.isExpired).toBe(true);
+    expect(enriched.isUrgent).toBe(false);
+    expect(enriched.urgencyColor).toBe('gray');
+    expect(enriched.daysRemaining).toBe(0);
+  });
+});

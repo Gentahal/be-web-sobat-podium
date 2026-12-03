@@ -6,6 +6,9 @@ import {
   ParseIntPipe,
   Post,
 } from '@nestjs/common';
+import { Authenticate, CurrentUser } from '@nestjs/authentication';
+import { Can } from '@nestjs/authorization';
+import type { AuthUser } from '../common/user.serializer.js';
 import {
   createPeerReviewSchema,
   type CreatePeerReviewDto,
@@ -16,29 +19,28 @@ import { ReviewsService } from './reviews.service.js';
 export class ReviewsController {
   constructor(private readonly reviewsService: ReviewsService) {}
 
-  /**
-   * US-07: Kirim Rapor Kolaborasi (Bintang 1-5 & ulasan teks)
-   */
+  /** US-07: Kirim Rapor Kolaborasi (penilai = user yang login) */
+  @Can.Anyone()
   @Post()
-  async create(
+  create(
     @Body({ schema: createPeerReviewSchema }) dto: CreatePeerReviewDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.reviewsService.create(dto);
+    return this.reviewsService.create(user, dto);
   }
 
-  /**
-   * US-07: Lihat semua Rapor Kolaborasi milik seorang user
-   */
+  /** US-07: Rekan setim yang bisa dinilai oleh user yang login */
+  @Can.Anyone()
+  @Get('teammates')
+  findTeammates(@CurrentUser() user: AuthUser) {
+    return this.reviewsService.findTeammatesForReview(user.id);
+  }
+
+  /** US-07: Rapor Kolaborasi publik milik seorang mahasiswa */
+  @Authenticate({ optional: true })
+  @Can.Anyone()
   @Get('user/:userId')
-  async findByUser(@Param('userId', ParseIntPipe) userId: number) {
+  findByUser(@Param('userId', ParseIntPipe) userId: number) {
     return this.reviewsService.findByUser(userId);
-  }
-
-  /**
-   * US-07: Daftar rekan setim (dari kolaborasi accepted) yang bisa dinilai oleh user
-   */
-  @Get('teammates/:userId')
-  async findTeammates(@Param('userId', ParseIntPipe) userId: number) {
-    return this.reviewsService.findTeammatesForReview(userId);
   }
 }

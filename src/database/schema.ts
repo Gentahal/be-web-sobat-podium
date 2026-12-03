@@ -1,6 +1,7 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   numeric,
@@ -21,6 +22,12 @@ export interface PortfolioLinks {
 export type InvitationStatus = 'pending' | 'accepted' | 'rejected';
 
 /**
+ * student   = Mahasiswa (Primary User, persona Dimas)
+ * organizer = Pengurus Organisasi/BEM (Secondary User, persona Sarah) — boleh mengelola data lomba
+ */
+export type UserRole = 'student' | 'organizer';
+
+/**
  * Users table (Mahasiswa & Pengurus Organisasi/BEM)
  * Mendukung US-01 (Auth), US-02 (Dashboard), US-04 (Skill & Profile), US-05 (Matchmaking), FR-4 (Availability Toggle)
  */
@@ -29,6 +36,7 @@ export const users = pgTable('users', {
   name: text('name').notNull(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  role: text('role').$type<UserRole>().notNull().default('student'),
   nim: text('nim'),
   faculty: text('faculty').notNull(),
   major: text('major'),
@@ -44,9 +52,6 @@ export const users = pgTable('users', {
   reputationScore: numeric('reputation_score', { precision: 3, scale: 2 })
     .notNull()
     .default('0.00'),
-  completedCompetitionsCount: integer('completed_competitions_count')
-    .notNull()
-    .default(0),
   createdAt: timestamp('created_at', { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -59,31 +64,42 @@ export const users = pgTable('users', {
  * Competitions (Lomba) table
  * Mendukung US-03 (Aggregator Feed sorted by nearest deadline, Quick Filter Chips, Countdown Timer) & Detail Lomba
  */
-export const competitions = pgTable('competitions', {
-  id: serial('id').primaryKey(),
-  title: text('title').notNull(),
-  organizer: text('organizer').notNull(),
-  category: text('category').notNull(),
-  level: text('level').notNull().default('Nasional'),
-  description: text('description').notNull(),
-  requirements: jsonb('requirements').$type<string[]>().notNull().default([]),
-  requiredSkills: jsonb('required_skills')
-    .$type<string[]>()
-    .notNull()
-    .default([]),
-  prizePool: text('prize_pool'),
-  registrationUrl: text('registration_url'),
-  posterUrl: text('poster_url'),
-  deadline: timestamp('deadline', { withTimezone: true }).notNull(),
-  teamSizeMin: integer('team_size_min').notNull().default(1),
-  teamSizeMax: integer('team_size_max').notNull().default(3),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const competitions = pgTable(
+  'competitions',
+  {
+    id: serial('id').primaryKey(),
+    title: text('title').notNull(),
+    organizer: text('organizer').notNull(),
+    category: text('category').notNull(),
+    level: text('level').notNull().default('Nasional'),
+    description: text('description').notNull(),
+    requirements: jsonb('requirements').$type<string[]>().notNull().default([]),
+    requiredSkills: jsonb('required_skills')
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    prizePool: text('prize_pool'),
+    registrationUrl: text('registration_url'),
+    posterUrl: text('poster_url'),
+    deadline: timestamp('deadline', { withTimezone: true }).notNull(),
+    teamSizeMin: integer('team_size_min').notNull().default(1),
+    teamSizeMax: integer('team_size_max').notNull().default(3),
+    /** Pengurus Organisasi/BEM yang mempublikasikan lomba ini */
+    createdById: integer('created_by_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('competitions_deadline_idx').on(table.deadline),
+    index('competitions_category_idx').on(table.category),
+  ],
+);
 
 /**
  * Saved Competitions table
@@ -115,48 +131,104 @@ export const savedCompetitions = pgTable(
  * Invitations (Undangan Kolaborasi Formal) table
  * Mendukung US-06 (Pilih Lomba, Peran, Terima/Tolak di /inbox) & FR-4 (Terima -> disable Open to Collaborate)
  */
-export const invitations = pgTable('invitations', {
-  id: serial('id').primaryKey(),
-  senderId: integer('sender_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  receiverId: integer('receiver_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  competitionId: integer('competition_id')
-    .notNull()
-    .references(() => competitions.id, { onDelete: 'cascade' }),
-  role: text('role').notNull(),
-  message: text('message').notNull(),
-  status: text('status')
-    .$type<InvitationStatus>()
-    .notNull()
-    .default('pending'),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  respondedAt: timestamp('responded_at', { withTimezone: true }),
-});
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: serial('id').primaryKey(),
+    senderId: integer('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    receiverId: integer('receiver_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    competitionId: integer('competition_id')
+      .notNull()
+      .references(() => competitions.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    message: text('message').notNull(),
+    status: text('status')
+      .$type<InvitationStatus>()
+      .notNull()
+      .default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('invitations_sender_idx').on(table.senderId),
+    index('invitations_receiver_idx').on(table.receiverId),
+    index('invitations_competition_idx').on(table.competitionId),
+    // Satu undangan pending per (pengirim, penerima, lomba): mencegah spam undangan ganda
+    uniqueIndex('invitations_pending_unique_idx')
+      .on(table.senderId, table.receiverId, table.competitionId)
+      .where(sql`${table.status} = 'pending'`),
+  ],
+);
 
 /**
  * Peer Reviews (Rapor Kolaborasi) table
  * Mendukung US-07 (Penilaian rekan setim pasca-lomba bintang 1-5 & teks ulasan di profil publik)
  */
-export const peerReviews = pgTable('peer_reviews', {
-  id: serial('id').primaryKey(),
-  reviewerId: integer('reviewer_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  revieweeId: integer('reviewee_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  competitionId: integer('competition_id').references(() => competitions.id, {
-    onDelete: 'set null',
-  }),
-  roleInTeam: text('role_in_team'),
-  rating: integer('rating').notNull(),
-  comment: text('comment').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true })
+export const peerReviews = pgTable(
+  'peer_reviews',
+  {
+    id: serial('id').primaryKey(),
+    reviewerId: integer('reviewer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    revieweeId: integer('reviewee_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    competitionId: integer('competition_id').references(() => competitions.id, {
+      onDelete: 'set null',
+    }),
+    roleInTeam: text('role_in_team'),
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('peer_reviews_reviewee_idx').on(table.revieweeId),
+    // Satu penilaian per (penilai, yang dinilai, lomba): anti manipulasi reputasi
+    uniqueIndex('peer_reviews_unique_idx').on(
+      table.reviewerId,
+      table.revieweeId,
+      table.competitionId,
+    ),
+  ],
+);
+
+/**
+ * Refresh token (TokenService dari @nestjs/authentication).
+ * Disimpan dalam bentuk hash SHA-256; setiap rotasi tetap dalam satu "family" login.
+ */
+export const authRefreshTokens = pgTable(
+  'auth_refresh_tokens',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull(),
+    userId: text('user_id').notNull(),
+    claims: jsonb('claims').$type<Record<string, unknown>>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    familyExpiresAt: timestamp('family_expires_at', {
+      withTimezone: true,
+    }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('auth_refresh_tokens_family_idx').on(table.familyId),
+    index('auth_refresh_tokens_user_idx').on(table.userId),
+  ],
+);
+
+/** Family refresh token yang sudah dicabut (logout / reuse terdeteksi). */
+export const authRevokedTokenFamilies = pgTable('auth_revoked_token_families', {
+  familyId: text('family_id').primaryKey(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true })
     .defaultNow()
     .notNull(),
 });
@@ -170,11 +242,18 @@ export const usersRelations = relations(users, ({ many }) => ({
   reviewsReceived: many(peerReviews, { relationName: 'reviewee' }),
 }));
 
-export const competitionsRelations = relations(competitions, ({ many }) => ({
-  savedByUsers: many(savedCompetitions),
-  invitations: many(invitations),
-  peerReviews: many(peerReviews),
-}));
+export const competitionsRelations = relations(
+  competitions,
+  ({ one, many }) => ({
+    createdBy: one(users, {
+      fields: [competitions.createdById],
+      references: [users.id],
+    }),
+    savedByUsers: many(savedCompetitions),
+    invitations: many(invitations),
+    peerReviews: many(peerReviews),
+  }),
+);
 
 export const savedCompetitionsRelations = relations(
   savedCompetitions,
@@ -223,4 +302,3 @@ export const peerReviewsRelations = relations(peerReviews, ({ one }) => ({
     references: [competitions.id],
   }),
 }));
-

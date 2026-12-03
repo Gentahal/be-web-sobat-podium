@@ -1,12 +1,18 @@
 import { Controller, Get } from '@nestjs/common';
-import { AppService } from './app.service.js';
+import { Public } from '@nestjs/authentication';
+import { SkipThrottle } from '@nestjs/throttler';
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
-
+  /** Health check sederhana (tanpa login) */
+  @Public()
+  @SkipThrottle()
   @Get()
-  getHello(): string {
-    return this.appService.getHello();
+  health() {
+    return {
+      name: 'SobatPodium API',
+      status: 'ok',
+      docs: '/api/docs',
+    };
   }
 }

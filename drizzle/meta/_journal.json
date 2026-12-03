@@ -8,6 +8,20 @@
       "when": 1794813668281,
       "tag": "0000_busy_groot",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796297829739,
+      "tag": "0001_auth_roles_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796297830350,
+      "tag": "0002_drop_completed_count",
+      "breakpoints": true
     }
   ]
 }

@@ -1,41 +1,51 @@
 import {
   ConflictException,
   Injectable,
-  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { eq } from 'drizzle-orm';
-import {
-  createSimpleToken,
-  hashPassword,
-  parseSimpleToken,
-  verifyPassword,
-} from '../common/password.util.js';
+import { toAuthUser, type UserRow } from '../common/user.serializer.js';
 import * as schema from '../database/schema.js';
 import type { DrizzleDb } from '../database/types.js';
 import type { LoginDto, SignupDto } from './auth.schemas.js';
 
 @Injectable()
 export class AuthService {
-  constructor(@InjectDrizzle() private readonly db: DrizzleDb) {}
+  constructor(
+    @InjectDrizzle() private readonly db: DrizzleDb,
+    private readonly passwordHasher: PasswordHasher,
+    private readonly tokens: TokenService,
+  ) {}
 
-  private sanitizeUser(user: typeof schema.users.$inferSelect) {
-    const { passwordHash: _passwordHash, ...safeUser } = user;
+  private async issueSession(user: UserRow, message: string) {
+    const { accessToken, refreshToken, expiresIn } = await this.tokens.issue(
+      String(user.id),
+      { method: 'password', claims: { amr: ['pwd'] } },
+    );
     return {
-      ...safeUser,
-      reputationScore: Number(user.reputationScore),
+      message,
+      /** Alias `accessToken` agar kompatibel dengan frontend lama */
+      token: accessToken,
+      accessToken,
+      refreshToken,
+      tokenType: 'Bearer' as const,
+      expiresIn,
+      user: toAuthUser(user),
     };
   }
 
+  /** US-01: Sign Up */
   async signup(dto: SignupDto) {
-    const existing = await this.db
-      .select()
+    const email = dto.email.toLowerCase();
+    const [existing] = await this.db
+      .select({ id: schema.users.id })
       .from(schema.users)
-      .where(eq(schema.users.email, dto.email.toLowerCase()))
+      .where(eq(schema.users.email, email))
       .limit(1);
 
-    if (existing.length > 0) {
+    if (existing) {
       throw new ConflictException('Email sudah terdaftar');
     }
 
@@ -43,25 +53,26 @@ export class AuthService {
       .insert(schema.users)
       .values({
         name: dto.name,
-        email: dto.email.toLowerCase(),
-        passwordHash: hashPassword(dto.password),
+        email,
+        passwordHash: await this.passwordHasher.hash(dto.password),
         faculty: dto.faculty,
         major: dto.major ?? null,
         nim: dto.nim ?? null,
         roleTitle: dto.roleTitle ?? 'Mahasiswa',
-        skills: dto.skills ?? [],
+        skills: [...new Set(dto.skills ?? [])],
         avatarUrl: `https://api.dicebear.com/9.x/avataaars/svg?seed=${encodeURIComponent(dto.name)}`,
       })
+      .onConflictDoNothing({ target: schema.users.email })
       .returning();
 
-    const token = createSimpleToken(created.id, created.email);
-    return {
-      message: 'Registrasi berhasil',
-      token,
-      user: this.sanitizeUser(created),
-    };
+    if (!created) {
+      throw new ConflictException('Email sudah terdaftar');
+    }
+
+    return this.issueSession(created, 'Registrasi berhasil');
   }
 
+  /** US-01: Login */
   async login(dto: LoginDto) {
     const [user] = await this.db
       .select()
@@ -69,39 +80,39 @@ export class AuthService {
       .where(eq(schema.users.email, dto.email.toLowerCase()))
       .limit(1);
 
-    if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+    // verify() tetap dijalankan walau email tidak ada (anti timing attack)
+    const valid = await this.passwordHasher.verify(
+      dto.password,
+      user?.passwordHash,
+    );
+    if (!user || !valid) {
       throw new UnauthorizedException('Email atau password salah');
     }
 
-    const token = createSimpleToken(user.id, user.email);
+    return this.issueSession(user, 'Login berhasil');
+  }
+
+  /** Menukar refresh token dengan pasangan token baru (rotasi). */
+  async refresh(refreshToken: string) {
+    const pair = await this.tokens.refresh(refreshToken);
     return {
-      message: 'Login berhasil',
-      token,
-      user: this.sanitizeUser(user),
+      token: pair.accessToken,
+      accessToken: pair.accessToken,
+      refreshToken: pair.refreshToken,
+      tokenType: 'Bearer' as const,
+      expiresIn: pair.expiresIn,
     };
   }
 
-  async getMeFromToken(authHeader?: string) {
-    if (!authHeader?.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Token autentikasi tidak ditemukan');
-    }
-    const token = authHeader.slice('Bearer '.length).trim();
-    const payload = parseSimpleToken(token);
-    if (!payload) {
-      throw new UnauthorizedException('Token autentikasi tidak valid');
-    }
+  /** US-01: Logout — mencabut refresh token perangkat ini. */
+  async logout(refreshToken: string) {
+    await this.tokens.revoke(refreshToken);
+    return { message: 'Logout berhasil' };
+  }
 
-    const [user] = await this.db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.id, payload.sub))
-      .limit(1);
-
-    if (!user) {
-      throw new NotFoundException('Pengguna tidak ditemukan');
-    }
-
-    return this.sanitizeUser(user);
+  /** Logout dari semua perangkat. */
+  async logoutAll(userId: number) {
+    await this.tokens.revokeAll(String(userId));
+    return { message: 'Berhasil logout dari semua perangkat' };
   }
 }
-

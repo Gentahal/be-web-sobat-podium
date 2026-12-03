@@ -9,75 +9,61 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import type { InvitationStatus } from '../database/schema.js';
+import { CurrentUser } from '@nestjs/authentication';
+import { Can } from '@nestjs/authorization';
+import type { AuthUser } from '../common/user.serializer.js';
 import {
   createInvitationSchema,
+  inboxQuerySchema,
   respondInvitationSchema,
   type CreateInvitationDto,
+  type InboxQuery,
   type RespondInvitationDto,
 } from './invitations.schemas.js';
 import { InvitationsService } from './invitations.service.js';
 
+@Can.Anyone()
 @Controller()
 export class InvitationsController {
   constructor(private readonly invitationsService: InvitationsService) {}
 
-  /**
-   * US-06: Opsi untuk Modal Form "Undang" (Daftar Lomba Aktif, Saran Peran, & Template Formal)
-   */
+  /** US-06: Opsi Modal Form "Undang" */
   @Get(['invitations/form-options', 'inbox/form-options'])
-  async getFormOptions() {
+  getFormOptions() {
     return this.invitationsService.getFormOptions();
   }
 
-  /**
-   * US-06: Halaman Inbox (/api/inbox?userId=1&status=pending)
-   */
+  /** US-06: Halaman Inbox milik user yang login (?status=pending) */
   @Get(['inbox', 'invitations'])
-  async getInboxByQuery(
-    @Query('userId', new ParseIntPipe({ optional: true })) userId?: number,
-    @Query('status') status?: InvitationStatus,
+  getInbox(
+    @Query({ schema: inboxQuerySchema }) query: InboxQuery,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.invitationsService.getInboxForUser(userId ?? 1, status);
+    return this.invitationsService.getInbox(user.id, query.status);
   }
 
-  /**
-   * US-06: Halaman Inbox (/api/inbox/:userId)
-   */
-  @Get(['inbox/:userId', 'invitations/user/:userId'])
-  async getInboxByParam(
-    @Param('userId', ParseIntPipe) userId: number,
-    @Query('status') status?: InvitationStatus,
-  ) {
-    return this.invitationsService.getInboxForUser(userId, status);
-  }
-
-  /**
-   * US-06: Mengirim Undangan Formal (Pilih Lomba & Peran)
-   */
+  /** US-06: Kirim undangan formal */
   @Post(['invitations', 'inbox'])
-  async create(
+  create(
     @Body({ schema: createInvitationSchema }) dto: CreateInvitationDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.invitationsService.create(dto);
+    return this.invitationsService.create(user, dto);
   }
 
-  /**
-   * US-06 & FR-4: Terima / Tolak Undangan
-   */
+  /** US-06 & FR-4: Terima / Tolak undangan */
   @Patch(['invitations/:id/respond', 'inbox/:id/respond'])
-  async respond(
+  respond(
     @Param('id', ParseIntPipe) id: number,
     @Body({ schema: respondInvitationSchema }) dto: RespondInvitationDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.invitationsService.respond(id, dto.status);
+    return this.invitationsService.respond(user, id, dto.status);
   }
 
-  /**
-   * US-06: Membatalkan undangan pending
-   */
+  /** US-06: Batalkan undangan pending */
   @Delete(['invitations/:id', 'inbox/:id'])
-  async cancel(@Param('id', ParseIntPipe) id: number) {
-    return this.invitationsService.cancel(id);
+  cancel(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.invitationsService.cancel(user, id);
   }
 }

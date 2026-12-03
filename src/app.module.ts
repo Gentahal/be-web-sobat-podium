@@ -1,11 +1,15 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { AuthenticationModule, type Duration } from '@nestjs/authentication';
+import { AuthorizationModule } from '@nestjs/authorization';
 import { DrizzleModule } from '@nestjs/drizzle';
 import { createObserveModule } from '@nestjs/observe';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CollaborationsModule } from './collaborations/collaborations.module.js';
 import { CompetitionsModule } from './competitions/competitions.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import * as schema from './database/schema.js';
@@ -30,6 +34,36 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         schema,
       }),
     }),
+    // Global guard: semua route wajib login kecuali yang diberi @Public()
+    AuthenticationModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const key = config.get<string>('JWT_SECRET');
+        if (!key) {
+          throw new Error(
+            'JWT_SECRET belum diset di .env (buat dengan: openssl rand -base64 32)',
+          );
+        }
+        return {
+          accessToken: {
+            key,
+            issuer: config.get<string>('JWT_ISSUER') ?? 'sobatpodium-api',
+            audience: config.get<string>('JWT_AUDIENCE') ?? 'sobatpodium-web',
+            ttl: config.get<Duration>('JWT_ACCESS_TTL') ?? '1h',
+          },
+          refreshToken: {
+            ttl: config.get<Duration>('JWT_REFRESH_TTL') ?? '30d',
+            absoluteTtl: '90d',
+          },
+        };
+      },
+    }),
+    // Global guard: setiap route wajib mendeklarasikan @Can(...) / @Can.Anyone() / @Public()
+    AuthorizationModule.forRoot(),
+    // Rate limiting global (100 request/menit/IP); endpoint auth lebih ketat
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 100 }],
+    }),
     // Distributed tracing, auto-correlated logs, request/job metrics, error
     // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
     // then run `npx @nestjs/observe link` to write your key pair into .env.
@@ -38,6 +72,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
       serviceId: 'be-web-sobat-podium',
     }),
+    CollaborationsModule,
     AuthModule,
     UsersModule,
     CompetitionsModule,
@@ -46,6 +81,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DashboardModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -9,12 +9,18 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { Authenticate, CurrentUser } from '@nestjs/authentication';
+import { Can } from '@nestjs/authorization';
+import type { AuthUser } from '../common/user.serializer.js';
+import { CompetitionPolicy } from './competition.policy.js';
 import {
   createCompetitionSchema,
-  saveCompetitionSchema,
+  listCompetitionsQuerySchema,
+  recommendationsQuerySchema,
   updateCompetitionSchema,
   type CreateCompetitionDto,
-  type SaveCompetitionDto,
+  type ListCompetitionsQuery,
+  type RecommendationsQuery,
   type UpdateCompetitionDto,
 } from './competitions.schemas.js';
 import { CompetitionsService } from './competitions.service.js';
@@ -24,97 +30,96 @@ export class CompetitionsController {
   constructor(private readonly competitionsService: CompetitionsService) {}
 
   /**
-   * US-03 & FR-3: Aggregator Feed (/api/lomba & /api/competitions)
-   * Diurutkan berdasarkan deadline terdekat + Quick Filter Chips (category) + Countdown Urgency (< 3 hari)
+   * US-03 & FR-3: Aggregator Feed. Boleh diakses tanpa login; bila login,
+   * setiap item membawa `isSaved`.
    */
+  @Authenticate({ optional: true })
+  @Can.Anyone()
   @Get()
-  async findAll(
-    @Query('category') category?: string,
-    @Query('level') level?: string,
-    @Query('search') search?: string,
-    @Query('urgentOnly') urgentOnly?: string,
+  findAll(
+    @Query({ schema: listCompetitionsQuerySchema })
+    query: ListCompetitionsQuery,
+    @CurrentUser() user: AuthUser | null,
   ) {
-    return this.competitionsService.findAll({
-      category,
-      level,
-      search,
-      urgentOnly: urgentOnly === 'true',
-    });
+    return this.competitionsService.findAll(query, user);
   }
 
-  /**
-   * US-03: Daftar Kategori Lomba untuk Quick Filter Chips di Halaman Aggregator
-   */
+  /** US-03: Quick Filter Chips */
+  @Authenticate({ optional: true })
+  @Can.Anyone()
   @Get('categories')
-  async getCategories() {
+  getCategories() {
     return this.competitionsService.getCategoriesSummary();
   }
 
-  /**
-   * US-02: Daftar Lomba Tersimpan milik User
-   */
-  @Get('saved/:userId')
-  async findSaved(@Param('userId', ParseIntPipe) userId: number) {
-    return this.competitionsService.findSavedByUser(userId);
+  /** US-02: Lomba tersimpan milik user yang login */
+  @Can.Anyone()
+  @Get('saved')
+  findSaved(@CurrentUser() user: AuthUser) {
+    return this.competitionsService.findSavedByUser(user.id);
   }
 
-  /**
-   * US-03: Halaman Detail Lomba (/api/lomba/:id)
-   */
+  /** US-03: Detail Lomba */
+  @Authenticate({ optional: true })
+  @Can.Anyone()
   @Get(':id')
-  async findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.competitionsService.findOne(id);
-  }
-
-  /**
-   * Halaman Detail Lomba - CTA "Cari Rekan" (/api/lomba/:id/recommendations)
-   * Menampilkan rekomendasi rekan tim yang cocok dengan requiredSkills lomba
-   */
-  @Get(':id/recommendations')
-  async getRecommendations(
+  findOne(
     @Param('id', ParseIntPipe) id: number,
-    @Query('excludeUserId', new ParseIntPipe({ optional: true }))
-    excludeUserId?: number,
+    @CurrentUser() user: AuthUser | null,
   ) {
-    return this.competitionsService.findRecommendedPartnersForCompetition(
-      id,
-      excludeUserId,
-    );
+    return this.competitionsService.findOne(id, user);
   }
 
+  /** Detail Lomba - CTA "Cari Rekan" */
+  @Can.Anyone()
+  @Get(':id/recommendations')
+  getRecommendations(
+    @Param('id', ParseIntPipe) id: number,
+    @Query({ schema: recommendationsQuerySchema }) query: RecommendationsQuery,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.competitionsService.findRecommendedPartners(id, user, query);
+  }
+
+  /** Pengurus Organisasi/BEM: publikasikan lomba baru */
+  @Can(CompetitionPolicy, 'create')
   @Post()
-  async create(
+  create(
     @Body({ schema: createCompetitionSchema }) dto: CreateCompetitionDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.competitionsService.create(dto);
+    return this.competitionsService.create(dto, user);
   }
 
+  /** Pengurus Organisasi/BEM: ubah lomba milik sendiri */
+  @Can(CompetitionPolicy, 'create')
   @Patch(':id')
-  async update(
+  update(
     @Param('id', ParseIntPipe) id: number,
     @Body({ schema: updateCompetitionSchema }) dto: UpdateCompetitionDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.competitionsService.update(id, dto);
+    return this.competitionsService.update(id, dto, user);
   }
 
+  /** Pengurus Organisasi/BEM: hapus lomba milik sendiri */
+  @Can(CompetitionPolicy, 'create')
   @Delete(':id')
-  async remove(@Param('id', ParseIntPipe) id: number) {
-    return this.competitionsService.remove(id);
+  remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.competitionsService.remove(id, user);
   }
 
+  /** US-02: Simpan lomba */
+  @Can.Anyone()
   @Post(':id/save')
-  async saveCompetition(
-    @Param('id', ParseIntPipe) competitionId: number,
-    @Body({ schema: saveCompetitionSchema }) dto: SaveCompetitionDto,
-  ) {
-    return this.competitionsService.saveCompetition(dto.userId, competitionId);
+  save(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.competitionsService.saveCompetition(user.id, id);
   }
 
-  @Delete(':id/save/:userId')
-  async unsaveCompetition(
-    @Param('id', ParseIntPipe) competitionId: number,
-    @Param('userId', ParseIntPipe) userId: number,
-  ) {
-    return this.competitionsService.unsaveCompetition(userId, competitionId);
+  /** US-02: Hapus lomba dari daftar tersimpan */
+  @Can.Anyone()
+  @Delete(':id/save')
+  unsave(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthUser) {
+    return this.competitionsService.unsaveCompetition(user.id, id);
   }
 }
