@@ -3,7 +3,7 @@
 Spesifikasi seluruh **Endpoint REST API** backend **SobatPodium (`be-web-sobat-podium`)** untuk integrasi frontend, disusun mengikuti [PRD](./prd_sobatpodium_web.md).
 
 - **Base URL Lokal**: `http://localhost:3001/api`
-- **Dokumentasi interaktif (Swagger/OpenAPI)**: `http://localhost:3001/api/docs` (JSON: `/api/docs-json`, hanya di luar production)
+- **Dokumentasi interaktif (Swagger/OpenAPI)**: `http://localhost:3001/api/swagger` (JSON: `/api/swagger-json`, aktif di semua environment termasuk production)
 - **Format Data**: `application/json`
 - **Autentikasi**: Header `Authorization: Bearer <accessToken>` (didapat dari Login / Sign Up)
 

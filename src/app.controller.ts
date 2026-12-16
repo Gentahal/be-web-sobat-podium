@@ -12,7 +12,7 @@ export class AppController {
     return {
       name: 'SobatPodium API',
       status: 'ok',
-      docs: '/api/docs',
+      docs: '/api/swagger',
     };
   }
 }
