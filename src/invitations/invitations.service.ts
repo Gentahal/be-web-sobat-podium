@@ -278,15 +278,19 @@ export class InvitationsService {
     const byStatus = <T extends { status: string }>(rows: T[]) =>
       statusFilter ? rows.filter((r) => r.status === statusFilter) : rows;
 
+    const allAccepted = [...incoming, ...outgoing].filter(
+      (r) => r.status === 'accepted',
+    );
+
     return {
       summary: {
         pendingIncomingCount: incoming.filter((r) => r.status === 'pending')
           .length,
         pendingOutgoingCount: outgoing.filter((r) => r.status === 'pending')
           .length,
-        acceptedCount:
-          incoming.filter((r) => r.status === 'accepted').length +
-          outgoing.filter((r) => r.status === 'accepted').length,
+        acceptedCount: allAccepted.length,
+        activeAcceptedCount: allAccepted.filter((r) => !r.competition.isExpired)
+          .length,
       },
       incoming: byStatus(incoming),
       outgoing: byStatus(outgoing),
