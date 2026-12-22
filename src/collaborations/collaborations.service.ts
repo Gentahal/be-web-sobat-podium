@@ -1,12 +1,21 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { isUniqueViolation } from '../common/db-errors.js';
 import { isExpired } from '../common/urgency.js';
+import type { AuthUser } from '../common/user.serializer.js';
 import * as schema from '../database/schema.js';
 import type { DrizzleDb } from '../database/types.js';
+import type { CreateTeamDto, UpdateTeamDto } from './teams.schemas.js';
 
 /** Bisa berupa koneksi utama atau transaksi Drizzle */
-export type DbOrTx = Pick<DrizzleDb, 'select'>;
+export type DbOrTx = Pick<DrizzleDb, 'select' | 'update'>;
 
 export interface Team {
   competitionId: number;
@@ -196,6 +205,344 @@ export class CollaborationsService {
       completedCompetitionsCount: completed,
       activeTeamsCount: active,
       activeMembershipsCount: activeMemberships,
+    };
+  }
+
+  /** Tolak undangan baru/diterima bila ketua sudah mengunci formasi tim */
+  async assertTeamNotLocked(
+    competitionId: number,
+    leaderId: number,
+    db: DbOrTx = this.db,
+  ) {
+    const [team] = await db
+      .select({ status: schema.teams.status })
+      .from(schema.teams)
+      .where(
+        and(
+          eq(schema.teams.competitionId, competitionId),
+          eq(schema.teams.leaderId, leaderId),
+        ),
+      )
+      .limit(1);
+    if (team?.status === 'locked') {
+      throw new ConflictException('Formasi tim sudah dikunci oleh ketua');
+    }
+  }
+
+  /** Sinkronkan status tim menjadi `full` bila kuota anggota sudah terpenuhi */
+  async syncTeamFullStatus(
+    competitionId: number,
+    leaderId: number,
+    teamSizeMax: number,
+    db: DbOrTx = this.db,
+  ) {
+    const team = await this.findTeam(competitionId, leaderId, db);
+    if (team.memberIds.length < teamSizeMax) return;
+    await db
+      .update(schema.teams)
+      .set({ status: 'full', updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.teams.competitionId, competitionId),
+          eq(schema.teams.leaderId, leaderId),
+          eq(schema.teams.status, 'recruiting'),
+        ),
+      );
+  }
+
+  /** Perkaya baris `teams` dengan info lomba, ketua, dan daftar anggota (accepted + pending) */
+  private async hydrateTeams(
+    teamRows: (typeof schema.teams.$inferSelect)[],
+    viewerId: number,
+  ) {
+    if (teamRows.length === 0) return [];
+
+    const competitionIds = [...new Set(teamRows.map((t) => t.competitionId))];
+    const leaderIds = [...new Set(teamRows.map((t) => t.leaderId))];
+
+    const [comps, invRows] = await Promise.all([
+      this.db
+        .select({
+          id: schema.competitions.id,
+          title: schema.competitions.title,
+          category: schema.competitions.category,
+          deadline: schema.competitions.deadline,
+          teamSizeMin: schema.competitions.teamSizeMin,
+          teamSizeMax: schema.competitions.teamSizeMax,
+        })
+        .from(schema.competitions)
+        .where(inArray(schema.competitions.id, competitionIds)),
+      this.db
+        .select({
+          id: schema.invitations.id,
+          competitionId: schema.invitations.competitionId,
+          senderId: schema.invitations.senderId,
+          receiverId: schema.invitations.receiverId,
+          role: schema.invitations.role,
+          status: schema.invitations.status,
+          createdAt: schema.invitations.createdAt,
+        })
+        .from(schema.invitations)
+        .where(
+          and(
+            inArray(schema.invitations.competitionId, competitionIds),
+            inArray(schema.invitations.senderId, leaderIds),
+            inArray(schema.invitations.status, ['accepted', 'pending']),
+          ),
+        )
+        .orderBy(desc(schema.invitations.createdAt)),
+    ]);
+
+    const userIds = [
+      ...new Set([...leaderIds, ...invRows.map((i) => i.receiverId)]),
+    ];
+    const userRows = await this.db
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        faculty: schema.users.faculty,
+        major: schema.users.major,
+        roleTitle: schema.users.roleTitle,
+        avatarUrl: schema.users.avatarUrl,
+        reputationScore: schema.users.reputationScore,
+      })
+      .from(schema.users)
+      .where(inArray(schema.users.id, userIds));
+
+    const compMap = new Map(comps.map((c) => [c.id, c]));
+    const userMap = new Map(
+      userRows.map((u) => [
+        u.id,
+        { ...u, reputationScore: Number(u.reputationScore) },
+      ]),
+    );
+
+    return teamRows.map((row) => {
+      const comp = compMap.get(row.competitionId);
+      const leader = userMap.get(row.leaderId) ?? null;
+      const relatedInvs = invRows.filter(
+        (i) => i.competitionId === row.competitionId && i.senderId === row.leaderId,
+      );
+      const acceptedInvs = relatedInvs.filter((i) => i.status === 'accepted');
+      const pendingInvs = relatedInvs.filter((i) => i.status === 'pending');
+
+      const members = [
+        ...(leader
+          ? [
+              {
+                userId: leader.id,
+                name: leader.name,
+                faculty: leader.faculty,
+                major: leader.major,
+                roleTitle: leader.roleTitle,
+                avatarUrl: leader.avatarUrl,
+                reputationScore: leader.reputationScore,
+                role: 'Ketua Tim',
+                status: 'accepted' as const,
+                isLeader: true,
+                invitationId: null as number | null,
+              },
+            ]
+          : []),
+        ...[...acceptedInvs, ...pendingInvs].map((inv) => {
+          const person = userMap.get(inv.receiverId);
+          return {
+            userId: inv.receiverId,
+            name: person?.name ?? 'Mahasiswa',
+            faculty: person?.faculty ?? '-',
+            major: person?.major ?? null,
+            roleTitle: person?.roleTitle ?? null,
+            avatarUrl: person?.avatarUrl ?? null,
+            reputationScore: person?.reputationScore ?? 0,
+            role: inv.role,
+            status: inv.status as 'accepted' | 'pending',
+            isLeader: false,
+            invitationId: inv.id,
+          };
+        }),
+      ];
+
+      const acceptedCount = 1 + acceptedInvs.length;
+      const teamSizeMax = comp?.teamSizeMax ?? 3;
+      const effectiveStatus: schema.TeamStatus =
+        row.status === 'locked'
+          ? 'locked'
+          : acceptedCount >= teamSizeMax
+            ? 'full'
+            : row.status;
+
+      return {
+        ...row,
+        status: effectiveStatus,
+        isLeader: row.leaderId === viewerId,
+        competition: comp
+          ? { ...comp, isExpired: isExpired(comp.deadline) }
+          : null,
+        leader,
+        members,
+        summary: {
+          acceptedCount,
+          pendingCount: pendingInvs.length,
+          teamSizeMax,
+        },
+      };
+    });
+  }
+
+  /** POST /api/teams — simpan ruang rekrutmen tim baru */
+  async createTeam(user: AuthUser, dto: CreateTeamDto) {
+    const [competition] = await this.db
+      .select()
+      .from(schema.competitions)
+      .where(eq(schema.competitions.id, dto.competitionId))
+      .limit(1);
+
+    if (!competition) {
+      throw new NotFoundException('Lomba yang dipilih tidak ditemukan');
+    }
+    if (isExpired(competition.deadline)) {
+      throw new BadRequestException(
+        'Tidak dapat membuat tim karena lomba sudah melewati deadline',
+      );
+    }
+
+    const joinedTeams = await this.findTeamsOfUser(user.id);
+    if (
+      joinedTeams.some(
+        (t) => t.competitionId === competition.id && t.leaderId !== user.id,
+      )
+    ) {
+      throw new ConflictException(
+        'Kamu sudah menjadi anggota tim lain untuk lomba ini',
+      );
+    }
+
+    const existingFormation = await this.findTeam(competition.id, user.id);
+    const initialStatus: schema.TeamStatus =
+      existingFormation.memberIds.length >= competition.teamSizeMax
+        ? 'full'
+        : 'recruiting';
+
+    try {
+      const [created] = await this.db
+        .insert(schema.teams)
+        .values({
+          name: dto.name,
+          description: dto.description ?? null,
+          competitionId: competition.id,
+          leaderId: user.id,
+          openRoles: dto.openRoles,
+          requiredSkills:
+            dto.requiredSkills.length > 0
+              ? dto.requiredSkills
+              : competition.requiredSkills,
+          status: initialStatus,
+        })
+        .returning();
+
+      const [hydrated] = await this.hydrateTeams([created], user.id);
+      return {
+        message: 'Ruang rekrutmen tim berhasil dibuat',
+        team: hydrated,
+      };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException(
+          'Kamu sudah memiliki ruang rekrutmen tim untuk lomba ini',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** GET /api/teams/my — daftar tim yang dipimpin atau diikuti user beserta status anggota */
+  async findMyTeams(user: AuthUser) {
+    const joinedInvitations = await this.db
+      .select({
+        competitionId: schema.invitations.competitionId,
+        leaderId: schema.invitations.senderId,
+      })
+      .from(schema.invitations)
+      .where(
+        and(
+          eq(schema.invitations.receiverId, user.id),
+          eq(schema.invitations.status, 'accepted'),
+        ),
+      );
+
+    const conditions = [
+      eq(schema.teams.leaderId, user.id),
+      ...joinedInvitations.map((inv) =>
+        and(
+          eq(schema.teams.competitionId, inv.competitionId),
+          eq(schema.teams.leaderId, inv.leaderId),
+        ),
+      ),
+    ];
+
+    const rows = await this.db
+      .select()
+      .from(schema.teams)
+      .where(or(...conditions))
+      .orderBy(desc(schema.teams.createdAt));
+
+    return {
+      teams: await this.hydrateTeams(rows, user.id),
+    };
+  }
+
+  /** PATCH /api/teams/:id — ubah nama tim, peran terbuka, skill, atau kunci formasi */
+  async updateTeam(user: AuthUser, teamId: number, dto: UpdateTeamDto) {
+    const [existing] = await this.db
+      .select()
+      .from(schema.teams)
+      .where(eq(schema.teams.id, teamId))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException(`Tim dengan ID ${teamId} tidak ditemukan`);
+    }
+    if (existing.leaderId !== user.id) {
+      throw new ForbiddenException(
+        'Hanya ketua tim yang dapat mengubah tim ini',
+      );
+    }
+
+    if (dto.status === 'recruiting') {
+      const [comp] = await this.db
+        .select({ teamSizeMax: schema.competitions.teamSizeMax })
+        .from(schema.competitions)
+        .where(eq(schema.competitions.id, existing.competitionId))
+        .limit(1);
+      const currentTeam = await this.findTeam(existing.competitionId, user.id);
+      if (comp && currentTeam.memberIds.length >= comp.teamSizeMax) {
+        throw new ConflictException(
+          'Tim sudah penuh sehingga tidak dapat dibuka kembali untuk rekrutmen',
+        );
+      }
+    }
+
+    const [updated] = await this.db
+      .update(schema.teams)
+      .set({
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
+        ...(dto.openRoles !== undefined ? { openRoles: dto.openRoles } : {}),
+        ...(dto.requiredSkills !== undefined
+          ? { requiredSkills: dto.requiredSkills }
+          : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.teams.id, teamId))
+      .returning();
+
+    const [hydrated] = await this.hydrateTeams([updated], user.id);
+    return {
+      message: 'Tim berhasil diperbarui',
+      team: hydrated,
     };
   }
 }

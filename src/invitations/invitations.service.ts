@@ -105,6 +105,7 @@ export class InvitationsService {
     competition: typeof schema.competitions.$inferSelect,
     leaderId: number,
   ) {
+    await this.collaborations.assertTeamNotLocked(competition.id, leaderId, tx);
     const team = await this.collaborations.findTeam(
       competition.id,
       leaderId,
@@ -414,6 +415,20 @@ export class InvitationsService {
           )
           .returning({ id: schema.invitations.id });
         cancelledOutgoingCount = cancelled.length;
+
+        const [compSize] = await tx
+          .select({ teamSizeMax: schema.competitions.teamSizeMax })
+          .from(schema.competitions)
+          .where(eq(schema.competitions.id, existing.competitionId))
+          .limit(1);
+        if (compSize) {
+          await this.collaborations.syncTeamFullStatus(
+            existing.competitionId,
+            existing.senderId,
+            compSize.teamSizeMax,
+            tx,
+          );
+        }
       }
 
       return {
