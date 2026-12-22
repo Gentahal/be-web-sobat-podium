@@ -7,6 +7,23 @@ const booleanQuery = z
   .optional()
   .transform((v) => v === 'true');
 
+const commaListQuery = z
+  .union([z.string(), z.array(z.string())])
+  .optional()
+  .transform((value) => {
+    if (!value) return undefined;
+    const raw = Array.isArray(value) ? value : [value];
+    const items = [
+      ...new Set(
+        raw
+          .flatMap((v) => v.split(','))
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ];
+    return items.length > 0 ? items : undefined;
+  });
+
 export const listCompetitionsQuerySchema = z.object({
   category: z.string().trim().optional(),
   level: z.string().trim().optional(),
@@ -22,6 +39,10 @@ export type ListCompetitionsQuery = z.infer<typeof listCompetitionsQuerySchema>;
 export const recommendationsQuerySchema = z.object({
   openOnly: booleanQuery,
   limit: z.coerce.number().int().min(1).max(50).optional().default(10),
+  /** Daftar skill kustom dipisah koma, mis. ?skills=React,Figma */
+  skills: commaListQuery,
+  /** Filter peran kandidat, mis. ?role=Hacker */
+  role: z.string().trim().min(1).optional(),
 });
 
 export type RecommendationsQuery = z.infer<typeof recommendationsQuerySchema>;
