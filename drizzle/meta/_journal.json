@@ -29,6 +29,13 @@
       "when": 1797919000000,
       "tag": "0003_add_teams_table",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797920000000,
+      "tag": "0004_add_team_join_requests",
+      "breakpoints": true
     }
   ]
 }

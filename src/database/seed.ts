@@ -33,6 +33,7 @@ async function seed() {
   await db.delete(schema.authRevokedTokenFamilies);
   await db.delete(schema.peerReviews);
   await db.delete(schema.invitations);
+  await db.delete(schema.teamJoinRequests);
   await db.delete(schema.teams);
   await db.delete(schema.savedCompetitions);
   await db.delete(schema.competitions);
@@ -450,17 +451,31 @@ async function seed() {
     },
   ]);
 
-  // 6. Ruang rekrutmen tim demo (selaras dengan undangan GEMASTIK milik Dimas)
-  await db.insert(schema.teams).values([
+  // 6. Ruang rekrutmen tim demo & contoh lamaran masuk (Join Request dua arah)
+  const [uxTeam] = await db
+    .insert(schema.teams)
+    .values([
+      {
+        name: 'Tim UX Nusantara',
+        description:
+          'Fokus membangun solusi UX inklusif untuk GEMASTIK XVII dengan sprint mingguan fleksibel.',
+        competitionId: gemastik.id,
+        leaderId: dimas.id,
+        openRoles: ['Hacker / Frontend Developer', 'Hustler / Business & Pitch'],
+        requiredSkills: ['UI/UX Design', 'Figma', 'User Research', 'Pitching'],
+        status: 'recruiting',
+      },
+    ])
+    .returning();
+
+  await db.insert(schema.teamJoinRequests).values([
     {
-      name: 'Tim UX Nusantara',
-      description:
-        'Fokus membangun solusi UX inklusif untuk GEMASTIK XVII dengan sprint mingguan fleksibel.',
-      competitionId: gemastik.id,
-      leaderId: dimas.id,
-      openRoles: ['Hacker / Frontend Developer', 'Hustler / Business & Pitch'],
-      requiredSkills: ['UI/UX Design', 'Figma', 'User Research', 'Pitching'],
-      status: 'recruiting',
+      teamId: uxTeam.id,
+      applicantId: nadia.id,
+      role: 'Hacker / AI & Data Scientist',
+      message:
+        'Halo Dimas! Saya tertarik membantu analisis riset pengguna dan prototipe berbasis AI untuk Tim UX Nusantara di GEMASTIK XVII.',
+      status: 'pending',
     },
   ]);
 

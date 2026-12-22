@@ -170,6 +170,41 @@ export const teams = pgTable(
 );
 
 /**
+ * Team Join Requests (Lamaran Bergabung ke Tim — Join Request dua arah) table
+ * Memungkinkan mahasiswa melamar ke ruang rekrutmen tim yang berstatus `recruiting`.
+ */
+export const teamJoinRequests = pgTable(
+  'team_join_requests',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    applicantId: integer('applicant_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    message: text('message').notNull(),
+    status: text('status')
+      .$type<InvitationStatus>()
+      .notNull()
+      .default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('team_join_requests_team_idx').on(table.teamId),
+    index('team_join_requests_applicant_idx').on(table.applicantId),
+    // Satu lamaran pending per (tim, pelamar): mencegah spam lamaran ganda
+    uniqueIndex('team_join_requests_pending_unique_idx')
+      .on(table.teamId, table.applicantId)
+      .where(sql`${table.status} = 'pending'`),
+  ],
+);
+
+/**
  * Invitations (Undangan Kolaborasi Formal) table
  * Mendukung US-06 (Pilih Lomba, Peran, Terima/Tolak di /inbox) & FR-4 (Terima -> disable Open to Collaborate)
  */
@@ -279,6 +314,7 @@ export const authRevokedTokenFamilies = pgTable('auth_revoked_token_families', {
 export const usersRelations = relations(users, ({ many }) => ({
   savedCompetitions: many(savedCompetitions),
   ledTeams: many(teams),
+  teamJoinRequests: many(teamJoinRequests),
   sentInvitations: many(invitations, { relationName: 'sender' }),
   receivedInvitations: many(invitations, { relationName: 'receiver' }),
   reviewsGiven: many(peerReviews, { relationName: 'reviewer' }),
@@ -299,7 +335,7 @@ export const competitionsRelations = relations(
   }),
 );
 
-export const teamsRelations = relations(teams, ({ one }) => ({
+export const teamsRelations = relations(teams, ({ one, many }) => ({
   leader: one(users, {
     fields: [teams.leaderId],
     references: [users.id],
@@ -308,7 +344,22 @@ export const teamsRelations = relations(teams, ({ one }) => ({
     fields: [teams.competitionId],
     references: [competitions.id],
   }),
+  joinRequests: many(teamJoinRequests),
 }));
+
+export const teamJoinRequestsRelations = relations(
+  teamJoinRequests,
+  ({ one }) => ({
+    team: one(teams, {
+      fields: [teamJoinRequests.teamId],
+      references: [teams.id],
+    }),
+    applicant: one(users, {
+      fields: [teamJoinRequests.applicantId],
+      references: [users.id],
+    }),
+  }),
+);
 
 export const savedCompetitionsRelations = relations(
   savedCompetitions,

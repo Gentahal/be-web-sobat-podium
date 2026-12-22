@@ -50,3 +50,33 @@ export const updateTeamSchema = z
   });
 
 export type UpdateTeamDto = z.infer<typeof updateTeamSchema>;
+
+export const listTeamsQuerySchema = z.object({
+  competitionId: z.coerce.number().int().positive().optional(),
+  status: teamStatusSchema.optional().default('recruiting'),
+});
+
+export type ListTeamsQuery = z.infer<typeof listTeamsQuerySchema>;
+
+export const createJoinRequestSchema = z.object({
+  role: z
+    .string()
+    .trim()
+    .min(2, 'Peran yang dilamar minimal 2 karakter')
+    .max(80, 'Peran maksimal 80 karakter'),
+  message: z
+    .string()
+    .trim()
+    .min(10, 'Pesan perkenalan minimal 10 karakter')
+    .max(600, 'Pesan perkenalan maksimal 600 karakter'),
+});
+
+export type CreateJoinRequestDto = z.infer<typeof createJoinRequestSchema>;
+
+export const respondJoinRequestSchema = z.object({
+  status: z.enum(['accepted', 'rejected'], {
+    error: 'Status respon harus "accepted" atau "rejected"',
+  }),
+});
+
+export type RespondJoinRequestDto = z.infer<typeof respondJoinRequestSchema>;
