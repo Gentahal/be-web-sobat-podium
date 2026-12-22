@@ -449,6 +449,13 @@ export class CollaborationsService {
           pendingCount: pendingInvs.length,
           openSlotsCount: Math.max(0, teamSizeMax - acceptedCount),
           teamSizeMax,
+          ...(includePrivate
+            ? {
+                pendingReceiverIds: [
+                  ...new Set(pendingInvs.map((i) => i.receiverId)),
+                ],
+              }
+            : {}),
         },
       };
     });
@@ -566,7 +573,7 @@ export class CollaborationsService {
       ),
     ];
 
-    const [rows, myJoinRequests] = await Promise.all([
+    const [rows, myJoinRequests, pendingSentInvitations] = await Promise.all([
       this.db
         .select()
         .from(schema.teams)
@@ -596,11 +603,29 @@ export class CollaborationsService {
         )
         .where(eq(schema.teamJoinRequests.applicantId, user.id))
         .orderBy(desc(schema.teamJoinRequests.createdAt)),
+      this.db
+        .select({
+          id: schema.invitations.id,
+          competitionId: schema.invitations.competitionId,
+          receiverId: schema.invitations.receiverId,
+          role: schema.invitations.role,
+          status: schema.invitations.status,
+          createdAt: schema.invitations.createdAt,
+        })
+        .from(schema.invitations)
+        .where(
+          and(
+            eq(schema.invitations.senderId, user.id),
+            eq(schema.invitations.status, 'pending'),
+          ),
+        )
+        .orderBy(desc(schema.invitations.createdAt)),
     ]);
 
     return {
       teams: await this.hydrateTeams(rows, user.id),
       myJoinRequests,
+      pendingSentInvitations,
     };
   }
 

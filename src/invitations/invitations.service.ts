@@ -18,7 +18,7 @@ import {
 import * as schema from '../database/schema.js';
 import type { DrizzleDb } from '../database/types.js';
 import { InvitationPolicy } from './invitation.policy.js';
-import type { CreateInvitationDto } from './invitations.schemas.js';
+import type { CreateInvitationDto, InboxQuery } from './invitations.schemas.js';
 
 @Injectable()
 export class InvitationsService {
@@ -194,8 +194,21 @@ export class InvitationsService {
     }
   }
 
-  /** US-06: Halaman Inbox — undangan masuk (incoming) & keluar (outgoing) */
-  async getInbox(userId: number, statusFilter?: schema.InvitationStatus) {
+  /**
+   * US-06: Halaman Inbox & status undangan terkirim per lomba
+   * Mendukung filter ?status=pending&type=sent|outgoing|received|incoming&competitionId=1
+   */
+  async getInbox(
+    userId: number,
+    query: InboxQuery | schema.InvitationStatus = {},
+  ) {
+    const normalizedQuery: InboxQuery =
+      typeof query === 'string' ? { status: query } : query;
+    const { status: statusFilter, type, competitionId } = normalizedQuery;
+
+    const wantIncoming = !type || type === 'incoming' || type === 'received';
+    const wantOutgoing = !type || type === 'outgoing' || type === 'sent';
+
     const senderUser = alias(schema.users, 'sender_user');
     const receiverUser = alias(schema.users, 'receiver_user');
 
@@ -222,38 +235,59 @@ export class InvitationsService {
       reputationScore: u.reputationScore,
     });
 
+    const incomingWhere = competitionId
+      ? and(
+          eq(schema.invitations.receiverId, userId),
+          eq(schema.invitations.competitionId, competitionId),
+        )
+      : eq(schema.invitations.receiverId, userId);
+
+    const outgoingWhere = competitionId
+      ? and(
+          eq(schema.invitations.senderId, userId),
+          eq(schema.invitations.competitionId, competitionId),
+        )
+      : eq(schema.invitations.senderId, userId);
+
     const [incomingRows, outgoingRows] = await Promise.all([
-      this.db
-        .select({
-          ...invitationFields,
-          sender: personFields(senderUser),
-          competition: competitionFields,
-        })
-        .from(schema.invitations)
-        .innerJoin(senderUser, eq(schema.invitations.senderId, senderUser.id))
-        .innerJoin(
-          schema.competitions,
-          eq(schema.invitations.competitionId, schema.competitions.id),
-        )
-        .where(eq(schema.invitations.receiverId, userId))
-        .orderBy(desc(schema.invitations.createdAt)),
-      this.db
-        .select({
-          ...invitationFields,
-          receiver: personFields(receiverUser),
-          competition: competitionFields,
-        })
-        .from(schema.invitations)
-        .innerJoin(
-          receiverUser,
-          eq(schema.invitations.receiverId, receiverUser.id),
-        )
-        .innerJoin(
-          schema.competitions,
-          eq(schema.invitations.competitionId, schema.competitions.id),
-        )
-        .where(eq(schema.invitations.senderId, userId))
-        .orderBy(desc(schema.invitations.createdAt)),
+      wantIncoming
+        ? this.db
+            .select({
+              ...invitationFields,
+              sender: personFields(senderUser),
+              competition: competitionFields,
+            })
+            .from(schema.invitations)
+            .innerJoin(
+              senderUser,
+              eq(schema.invitations.senderId, senderUser.id),
+            )
+            .innerJoin(
+              schema.competitions,
+              eq(schema.invitations.competitionId, schema.competitions.id),
+            )
+            .where(incomingWhere)
+            .orderBy(desc(schema.invitations.createdAt))
+        : Promise.resolve([]),
+      wantOutgoing
+        ? this.db
+            .select({
+              ...invitationFields,
+              receiver: personFields(receiverUser),
+              competition: competitionFields,
+            })
+            .from(schema.invitations)
+            .innerJoin(
+              receiverUser,
+              eq(schema.invitations.receiverId, receiverUser.id),
+            )
+            .innerJoin(
+              schema.competitions,
+              eq(schema.invitations.competitionId, schema.competitions.id),
+            )
+            .where(outgoingWhere)
+            .orderBy(desc(schema.invitations.createdAt))
+        : Promise.resolve([]),
     ]);
 
     const normalize = <T extends { competition: { deadline: Date } }>(
@@ -279,15 +313,19 @@ export class InvitationsService {
     const byStatus = <T extends { status: string }>(rows: T[]) =>
       statusFilter ? rows.filter((r) => r.status === statusFilter) : rows;
 
+    const pendingOutgoing = outgoing.filter((r) => r.status === 'pending');
+
     return {
       summary: {
         pendingIncomingCount: incoming.filter((r) => r.status === 'pending')
           .length,
-        pendingOutgoingCount: outgoing.filter((r) => r.status === 'pending')
-          .length,
+        pendingOutgoingCount: pendingOutgoing.length,
         acceptedCount:
           incoming.filter((r) => r.status === 'accepted').length +
           outgoing.filter((r) => r.status === 'accepted').length,
+        pendingReceiverIds: [
+          ...new Set(pendingOutgoing.map((r) => r.receiver.id)),
+        ],
       },
       incoming: byStatus(incoming),
       outgoing: byStatus(outgoing),
