@@ -2,10 +2,6 @@ import { z } from 'zod';
 import { httpUrl } from '../common/http-url.js';
 import { paginationQuerySchema } from '../common/pagination.js';
 
-/**
- * NFR Visual Validation: tautan portofolio harus URL valid dari platform aslinya
- * agar frontend bisa menampilkan logo resmi (GitHub, Behance, LinkedIn).
- */
 function platformUrl(hosts: string[], label: string) {
   return httpUrl(`Format URL ${label} tidak valid`).refine(
     (value) => {
@@ -31,11 +27,18 @@ const skillsSchema = z
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(2, 'Nama minimal 2 karakter').optional(),
   faculty: z.string().trim().min(2, 'Fakultas minimal 2 karakter').optional(),
-  major: z.string().trim().optional(),
-  nim: z.string().trim().optional(),
-  roleTitle: z.string().trim().optional(),
-  bio: z.string().trim().max(500, 'Bio maksimal 500 karakter').optional(),
-  avatarUrl: httpUrl('Format URL foto profil tidak valid').optional(),
+  major: z.string().trim().nullable().optional(),
+  nim: z.string().trim().nullable().optional(),
+  roleTitle: z.string().trim().nullable().optional(),
+  bio: z
+    .string()
+    .trim()
+    .max(500, 'Bio maksimal 500 karakter')
+    .nullable()
+    .optional(),
+  avatarUrl: httpUrl('Format URL foto profil tidak valid')
+    .nullable()
+    .optional(),
   skills: skillsSchema.optional(),
   portfolioLinks: portfolioLinksSchema.optional(),
 });
@@ -59,6 +62,29 @@ export const toggleAvailabilitySchema = z.object({
 });
 
 export type ToggleAvailabilityDto = z.infer<typeof toggleAvailabilitySchema>;
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z
+      .string({ error: 'Password saat ini wajib diisi' })
+      .min(1, 'Password saat ini wajib diisi'),
+    newPassword: z
+      .string({ error: 'Password baru wajib diisi' })
+      .min(8, 'Password baru minimal 8 karakter')
+      .max(128, 'Password baru maksimal 128 karakter')
+      .refine(
+        (value) => /[A-Za-z]/.test(value) && /\d/.test(value),
+        {
+          message: 'Password baru harus kombinasi huruf dan angka',
+        },
+      ),
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    path: ['newPassword'],
+    message: 'Password baru harus berbeda dari password saat ini',
+  });
+
+export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;
 
 export const matchmakingQuerySchema = z.object({
   skill: z.string().trim().optional(),
