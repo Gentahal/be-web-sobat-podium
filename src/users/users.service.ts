@@ -2,7 +2,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { desc, eq, inArray } from 'drizzle-orm';
 import { paginate } from '../common/pagination.js';
@@ -16,6 +18,7 @@ import { CollaborationsService } from '../collaborations/collaborations.service.
 import * as schema from '../database/schema.js';
 import type { DrizzleDb } from '../database/types.js';
 import type {
+  ChangePasswordDto,
   MatchmakingQuery,
   UpdatePortfolioDto,
   UpdateProfileDto,
@@ -27,17 +30,28 @@ function matchesAll(value: string, query?: string) {
   );
 }
 
+function dedupeSkills(skills: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const skill of skills) {
+    const key = skill.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(skill);
+    }
+  }
+  return result;
+}
+
 @Injectable()
 export class UsersService {
   constructor(
     @InjectDrizzle() private readonly db: DrizzleDb,
     private readonly collaborations: CollaborationsService,
+    private readonly passwordHasher: PasswordHasher,
+    private readonly tokens: TokenService,
   ) {}
 
-  /**
-   * US-05: Matchmaking lintas fakultas. Mengutamakan yang Open to Collaborate
-   * dan reputasi tertinggi; user yang sedang login tidak ikut ditampilkan.
-   */
   async findAllForMatchmaking(query: MatchmakingQuery, viewer: AuthUser) {
     const rows = await this.db
       .select()
@@ -94,7 +108,6 @@ export class UsersService {
     return paginate(filtered, query.page, query.limit);
   }
 
-  /** US-05: Opsi dropdown filter (Fakultas, Skill Tags, Role) */
   async getMatchmakingFilterOptions() {
     const rows = await this.db
       .select({
@@ -104,18 +117,23 @@ export class UsersService {
       })
       .from(schema.users);
     const faculties = new Set<string>();
-    const skills = new Set<string>();
+    const skillsMap = new Map<string, string>();
     const roles = new Set<string>();
     for (const user of rows) {
       faculties.add(user.faculty);
-      user.skills.forEach((s) => skills.add(s));
+      for (const s of user.skills) {
+        const key = s.toLowerCase();
+        if (!skillsMap.has(key)) {
+          skillsMap.set(key, s);
+        }
+      }
       if (user.roleTitle) {
         roles.add(user.roleTitle);
       }
     }
     return {
       faculties: [...faculties].sort(),
-      skills: [...skills].sort((a, b) => a.localeCompare(b)),
+      skills: [...skillsMap.values()].sort((a, b) => a.localeCompare(b)),
       roleGroups: ['Hustler', 'Hacker', 'Hipster'],
       roles: [...roles].sort(),
     };
@@ -135,7 +153,6 @@ export class UsersService {
     return user;
   }
 
-  /** Kolaborasi tim user + rekan setim, untuk halaman profil */
   private async findCollaborations(userId: number) {
     const teams = await this.collaborations.findTeamsOfUser(userId);
     if (teams.length === 0) {
@@ -224,10 +241,6 @@ export class UsersService {
       .orderBy(desc(schema.peerReviews.createdAt));
   }
 
-  /**
-   * US-04 & US-07: Profil (publik atau milik sendiri).
-   * Email & NIM hanya terlihat oleh pemilik profil.
-   */
   async findProfile(userId: number, viewer: AuthUser | null) {
     const user = await this.findRow(userId);
     const isSelf = viewer?.id === user.id;
@@ -242,7 +255,6 @@ export class UsersService {
       ...base,
       isSelf,
       completedCompetitionsCount: stats.completedCompetitionsCount,
-      /** FR-4: true bila sedang di tim aktif → toggle Open to Collaborate dikunci */
       availabilityLocked: stats.activeMembershipsCount > 0,
       reviewsCount: peerReviews.length,
       activeCollaborations: collaborations.filter((c) => c.status === 'active'),
@@ -254,12 +266,36 @@ export class UsersService {
   }
 
   async updateProfile(user: AuthUser, dto: UpdateProfileDto) {
-    const { skills, ...rest } = dto;
+    const updates: Partial<typeof schema.users.$inferInsert> = {};
+    if (dto.name !== undefined) updates.name = dto.name;
+    if (dto.faculty !== undefined) updates.faculty = dto.faculty;
+    if (dto.major !== undefined) {
+      updates.major = dto.major === '' ? null : dto.major;
+    }
+    if (dto.nim !== undefined) {
+      updates.nim = dto.nim === '' ? null : dto.nim;
+    }
+    if (dto.roleTitle !== undefined) {
+      updates.roleTitle = dto.roleTitle === '' ? null : dto.roleTitle;
+    }
+    if (dto.bio !== undefined) {
+      updates.bio = dto.bio === '' ? null : dto.bio;
+    }
+    if (dto.avatarUrl !== undefined) updates.avatarUrl = dto.avatarUrl;
+    if (dto.skills !== undefined) updates.skills = dedupeSkills(dto.skills);
+    if (dto.portfolioLinks !== undefined) {
+      updates.portfolioLinks = dto.portfolioLinks;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      const current = await this.findRow(user.id);
+      return toAuthUser(current);
+    }
+
     const [updated] = await this.db
       .update(schema.users)
       .set({
-        ...rest,
-        ...(skills ? { skills: [...new Set(skills)] } : {}),
+        ...updates,
         updatedAt: new Date(),
       })
       .where(eq(schema.users.id, user.id))
@@ -275,11 +311,6 @@ export class UsersService {
     return this.updateProfile(user, { portfolioLinks: dto.portfolioLinks });
   }
 
-  /**
-   * FR-4: Toggle "Open to Collaborate" (Green Light).
-   * Saat masih tergabung di tim aktif (setelah menerima undangan), toggle
-   * dikunci agar tidak di-spam undangan baru.
-   */
   async setAvailability(user: AuthUser, openToCollaborate: boolean) {
     if (openToCollaborate) {
       const stats = await this.collaborations.getCollaborationStats(user.id);
@@ -295,5 +326,40 @@ export class UsersService {
       .where(eq(schema.users.id, user.id))
       .returning();
     return toAuthUser(row);
+  }
+
+  async changePassword(user: AuthUser, dto: ChangePasswordDto) {
+    const row = await this.findRow(user.id);
+    const valid = await this.passwordHasher.verify(
+      dto.currentPassword,
+      row.passwordHash,
+    );
+    if (!valid) {
+      throw new UnauthorizedException('Password saat ini salah');
+    }
+
+    const nextHash = await this.passwordHasher.hash(dto.newPassword);
+    await this.db
+      .update(schema.users)
+      .set({
+        passwordHash: nextHash,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.users.id, user.id));
+
+    await this.tokens.revokeAll(String(user.id));
+    const pair = await this.tokens.issue(String(user.id), {
+      method: 'password',
+      claims: { amr: ['pwd'] },
+    });
+
+    return {
+      message: 'Password berhasil diperbarui',
+      token: pair.accessToken,
+      accessToken: pair.accessToken,
+      refreshToken: pair.refreshToken,
+      tokenType: 'Bearer' as const,
+      expiresIn: pair.expiresIn,
+    };
   }
 }

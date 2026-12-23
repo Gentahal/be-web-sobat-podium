@@ -18,6 +18,7 @@ import {
 } from '../invitations/invitations.schemas.js';
 import { createPeerReviewSchema } from '../reviews/reviews.schemas.js';
 import {
+  changePasswordSchema,
   matchmakingQuerySchema,
   toggleAvailabilitySchema,
   updatePortfolioSchema,
@@ -167,11 +168,11 @@ function operation(input: OperationInput): Schema {
     ...(parameters.length ? { parameters } : {}),
     ...(input.body
       ? {
-          requestBody: {
-            required: true,
-            content: jsonContent(toJsonSchema(input.body), input.bodyExample),
-          },
-        }
+        requestBody: {
+          required: true,
+          content: jsonContent(toJsonSchema(input.body), input.bodyExample),
+        },
+      }
       : {}),
     responses,
     ...(input.servers ? { servers: input.servers } : {}),
@@ -608,6 +609,27 @@ const paths: Record<string, Record<string, Schema>> = {
         schema: ref('AuthUser'),
       },
       errors: { 409: 'Toggle terkunci karena tim lomba masih aktif' },
+    }),
+  },
+  '/profil/me/password': {
+    patch: operation({
+      tags: ['Profil'],
+      summary: 'Ubah kata sandi',
+      description:
+        'Alias path: `/users/me/password`. Memverifikasi password lama, menyimpan hash password baru, mencabut sesi lama, dan menerbitkan pasangan token baru.',
+      access: 'login',
+      body: changePasswordSchema,
+      throttled: true,
+      success: {
+        status: 200,
+        description: 'Password berhasil diperbarui',
+        schema: {
+          allOf: [ref('MessageResponse'), ref('TokenPair')],
+        },
+      },
+      errors: {
+        401: 'Password saat ini salah atau token tidak valid',
+      },
     }),
   },
   '/profil/{id}': {
