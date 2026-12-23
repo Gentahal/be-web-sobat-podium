@@ -21,6 +21,8 @@ export interface PortfolioLinks {
 
 export type InvitationStatus = 'pending' | 'accepted' | 'rejected';
 
+export type TeamStatus = 'recruiting' | 'full' | 'locked';
+
 /**
  * student   = Mahasiswa (Primary User, persona Dimas)
  * organizer = Pengurus Organisasi/BEM (Secondary User, persona Sarah) — boleh mengelola data lomba
@@ -124,6 +126,81 @@ export const savedCompetitions = pgTable(
       table.userId,
       table.competitionId,
     ),
+  ],
+);
+
+/**
+ * Teams (Ruang Rekrutmen & Formasi Tim) table
+ * Menyimpan nama tim, deskripsi ruang rekrutmen, peran terbuka, skill yang dicari,
+ * dan status formasi per (ketua, lomba).
+ */
+export const teams = pgTable(
+  'teams',
+  {
+    id: serial('id').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description'),
+    competitionId: integer('competition_id')
+      .notNull()
+      .references(() => competitions.id, { onDelete: 'cascade' }),
+    leaderId: integer('leader_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    openRoles: jsonb('open_roles').$type<string[]>().notNull().default([]),
+    requiredSkills: jsonb('required_skills')
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    status: text('status').$type<TeamStatus>().notNull().default('recruiting'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('teams_competition_idx').on(table.competitionId),
+    index('teams_leader_idx').on(table.leaderId),
+    uniqueIndex('teams_leader_competition_idx').on(
+      table.leaderId,
+      table.competitionId,
+    ),
+  ],
+);
+
+/**
+ * Team Join Requests (Lamaran Bergabung ke Tim — Join Request dua arah) table
+ * Memungkinkan mahasiswa melamar ke ruang rekrutmen tim yang berstatus `recruiting`.
+ */
+export const teamJoinRequests = pgTable(
+  'team_join_requests',
+  {
+    id: serial('id').primaryKey(),
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    applicantId: integer('applicant_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    message: text('message').notNull(),
+    status: text('status')
+      .$type<InvitationStatus>()
+      .notNull()
+      .default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('team_join_requests_team_idx').on(table.teamId),
+    index('team_join_requests_applicant_idx').on(table.applicantId),
+    // Satu lamaran pending per (tim, pelamar): mencegah spam lamaran ganda
+    uniqueIndex('team_join_requests_pending_unique_idx')
+      .on(table.teamId, table.applicantId)
+      .where(sql`${table.status} = 'pending'`),
   ],
 );
 
@@ -236,6 +313,8 @@ export const authRevokedTokenFamilies = pgTable('auth_revoked_token_families', {
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   savedCompetitions: many(savedCompetitions),
+  ledTeams: many(teams),
+  teamJoinRequests: many(teamJoinRequests),
   sentInvitations: many(invitations, { relationName: 'sender' }),
   receivedInvitations: many(invitations, { relationName: 'receiver' }),
   reviewsGiven: many(peerReviews, { relationName: 'reviewer' }),
@@ -250,8 +329,35 @@ export const competitionsRelations = relations(
       references: [users.id],
     }),
     savedByUsers: many(savedCompetitions),
+    teams: many(teams),
     invitations: many(invitations),
     peerReviews: many(peerReviews),
+  }),
+);
+
+export const teamsRelations = relations(teams, ({ one, many }) => ({
+  leader: one(users, {
+    fields: [teams.leaderId],
+    references: [users.id],
+  }),
+  competition: one(competitions, {
+    fields: [teams.competitionId],
+    references: [competitions.id],
+  }),
+  joinRequests: many(teamJoinRequests),
+}));
+
+export const teamJoinRequestsRelations = relations(
+  teamJoinRequests,
+  ({ one }) => ({
+    team: one(teams, {
+      fields: [teamJoinRequests.teamId],
+      references: [teams.id],
+    }),
+    applicant: one(users, {
+      fields: [teamJoinRequests.applicantId],
+      references: [users.id],
+    }),
   }),
 );
 

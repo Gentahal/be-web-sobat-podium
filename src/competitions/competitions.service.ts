@@ -160,8 +160,9 @@ export class CompetitionsService {
   }
 
   /**
-   * Detail Lomba - CTA "Cari Rekan": kandidat rekan tim yang cocok dengan
-   * requiredSkills lomba, diurutkan berdasarkan ketersediaan, matchScore, reputasi.
+   * Detail Lomba & Buat Tim: kandidat rekan tim yang cocok dengan `query.skills`
+   * (atau `requiredSkills` bawaan lomba) dan `query.role`, diurutkan berdasarkan
+   * ketersediaan, matchScore, dan reputasi.
    */
   async findRecommendedPartners(
     competitionId: number,
@@ -174,12 +175,21 @@ export class CompetitionsService {
       .from(schema.users)
       .where(ne(schema.users.id, viewer.id));
 
-    const reqSkillsLower = competition.requiredSkills.map((s) =>
-      s.toLowerCase(),
-    );
+    const hasCustomSkills = Boolean(query.skills && query.skills.length > 0);
+    const activeSkills = hasCustomSkills
+      ? query.skills!
+      : competition.requiredSkills;
+    const reqSkillsLower = activeSkills.map((s) => s.toLowerCase());
+    const roleLower = query.role?.toLowerCase();
 
     const recommendations = candidates
-      .filter((u) => !query.openOnly || u.openToCollaborate)
+      .filter((u) => {
+        if (query.openOnly && !u.openToCollaborate) return false;
+        if (roleLower && !(u.roleTitle ?? '').toLowerCase().includes(roleLower)) {
+          return false;
+        }
+        return true;
+      })
       .map((u) => {
         const matchedSkills = u.skills.filter((skill) =>
           reqSkillsLower.some(
@@ -188,9 +198,16 @@ export class CompetitionsService {
               skill.toLowerCase().includes(req),
           ),
         );
+        const matchedReqCount = reqSkillsLower.filter((req) =>
+          u.skills.some(
+            (skill) =>
+              req.includes(skill.toLowerCase()) ||
+              skill.toLowerCase().includes(req),
+          ),
+        ).length;
         const skillRatio =
           reqSkillsLower.length > 0
-            ? matchedSkills.length / reqSkillsLower.length
+            ? matchedReqCount / reqSkillsLower.length
             : 0.5;
         const availabilityBonus = u.openToCollaborate ? 20 : 0;
         const reputationBonus = (Number(u.reputationScore) / 5) * 20;
@@ -200,6 +217,7 @@ export class CompetitionsService {
         );
         return { ...toPublicUser(u), matchedSkills, matchScore };
       })
+      .filter((u) => !hasCustomSkills || u.matchedSkills.length > 0)
       .sort((a, b) => {
         if (a.openToCollaborate !== b.openToCollaborate) {
           return a.openToCollaborate ? -1 : 1;
@@ -217,6 +235,10 @@ export class CompetitionsService {
         title: competition.title,
         category: competition.category,
         requiredSkills: competition.requiredSkills,
+      },
+      appliedFilters: {
+        skills: activeSkills,
+        role: query.role ?? null,
       },
       recommendations,
     };

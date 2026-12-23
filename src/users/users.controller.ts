@@ -10,13 +10,16 @@ import {
 } from '@nestjs/common';
 import { Authenticate, CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
+import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../common/user.serializer.js';
 import {
+  changePasswordSchema,
   matchmakingQuerySchema,
   toggleAvailabilitySchema,
   updatePortfolioSchema,
   updateProfileSchema,
   updateSkillsSchema,
+  type ChangePasswordDto,
   type MatchmakingQuery,
   type ToggleAvailabilityDto,
   type UpdatePortfolioDto,
@@ -25,11 +28,12 @@ import {
 } from './users.schemas.js';
 import { UsersService } from './users.service.js';
 
+const PASSWORD_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
+
 @Controller()
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  /** US-05: Direktori Matchmaking (search + filter dropdown) */
   @Can.Anyone()
   @Get(['matchmaking', 'users'])
   findAll(
@@ -39,21 +43,18 @@ export class UsersController {
     return this.usersService.findAllForMatchmaking(query, user);
   }
 
-  /** US-05: Opsi dropdown filter Matchmaking */
   @Can.Anyone()
   @Get(['matchmaking/filters', 'users/filters'])
   getFilterOptions() {
     return this.usersService.getMatchmakingFilterOptions();
   }
 
-  /** US-04: Profil milik sendiri */
   @Can.Anyone()
   @Get(['profil/me', 'users/me'])
   findMe(@CurrentUser() user: AuthUser) {
     return this.usersService.findProfile(user.id, user);
   }
 
-  /** US-04: Edit profil sendiri */
   @Can.Anyone()
   @Patch(['profil/me', 'users/me'])
   updateMe(
@@ -63,7 +64,6 @@ export class UsersController {
     return this.usersService.updateProfile(user, dto);
   }
 
-  /** US-04: Kelola Skill Tags */
   @Can.Anyone()
   @Put(['profil/me/skills', 'users/me/skills'])
   updateSkills(
@@ -73,7 +73,6 @@ export class UsersController {
     return this.usersService.updateSkills(user, dto.skills);
   }
 
-  /** US-04 & NFR Visual Validation: Kelola link portofolio */
   @Can.Anyone()
   @Put(['profil/me/portfolio', 'users/me/portfolio'])
   updatePortfolio(
@@ -83,7 +82,6 @@ export class UsersController {
     return this.usersService.updatePortfolio(user, dto);
   }
 
-  /** FR-4: Toggle "Open to Collaborate" */
   @Can.Anyone()
   @Patch(['profil/me/availability', 'users/me/availability'])
   toggleAvailability(
@@ -93,7 +91,16 @@ export class UsersController {
     return this.usersService.setAvailability(user, dto.openToCollaborate);
   }
 
-  /** US-04 & US-07: Profil publik mahasiswa */
+  @Can.Anyone()
+  @Throttle(PASSWORD_THROTTLE)
+  @Patch(['profil/me/password', 'users/me/password'])
+  changePassword(
+    @Body({ schema: changePasswordSchema }) dto: ChangePasswordDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.usersService.changePassword(user, dto);
+  }
+
   @Authenticate({ optional: true })
   @Can.Anyone()
   @Get(['profil/:id', 'users/:id'])
