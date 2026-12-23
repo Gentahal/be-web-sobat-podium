@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { recommendationsQuerySchema } from './competitions.schemas.js';
+import { recommendationsQuerySchema, updateCompetitionSchema } from './competitions.schemas.js';
 import { CompetitionsService } from './competitions.service.js';
 
 function makeMockService(competition: Record<string, unknown>, users: Record<string, unknown>[]) {
@@ -21,6 +21,11 @@ function makeMockService(competition: Record<string, unknown>, users: Record<str
 }
 
 describe('GET /lomba/:id/recommendations custom skills & role filter', () => {
+  it('allows optional fields to be cleared while rejecting invalid URLs', () => {
+    expect(updateCompetitionSchema.parse({ prizePool: null, registrationUrl: null, posterUrl: null }))
+      .toEqual({ prizePool: null, registrationUrl: null, posterUrl: null });
+    expect(updateCompetitionSchema.safeParse({ registrationUrl: 'invalid' }).success).toBe(false);
+  });
   it('parses comma-separated skills and role query params', () => {
     const parsed = recommendationsQuerySchema.parse({
       skills: 'React, Figma , React',
