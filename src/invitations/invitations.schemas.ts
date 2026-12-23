@@ -37,6 +37,16 @@ export const inboxQuerySchema = z.object({
       error: 'status harus pending, accepted, atau rejected',
     })
     .optional(),
+  type: z
+    .enum(['incoming', 'received', 'outgoing', 'sent'], {
+      error: 'type harus incoming, received, outgoing, atau sent',
+    })
+    .optional(),
+  competitionId: z.coerce
+    .number({ error: 'competitionId harus berupa angka positif' })
+    .int()
+    .positive('competitionId harus berupa angka positif')
+    .optional(),
 });
 
 export type InboxQuery = z.infer<typeof inboxQuerySchema>;

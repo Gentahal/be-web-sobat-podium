@@ -33,6 +33,8 @@ async function seed() {
   await db.delete(schema.authRevokedTokenFamilies);
   await db.delete(schema.peerReviews);
   await db.delete(schema.invitations);
+  await db.delete(schema.teamJoinRequests);
+  await db.delete(schema.teams);
   await db.delete(schema.savedCompetitions);
   await db.delete(schema.competitions);
   await db.delete(schema.users);
@@ -449,7 +451,35 @@ async function seed() {
     },
   ]);
 
-  // 6. Hitung skor reputasi dari rata-rata Rapor Kolaborasi
+  // 6. Ruang rekrutmen tim demo & contoh lamaran masuk (Join Request dua arah)
+  const [uxTeam] = await db
+    .insert(schema.teams)
+    .values([
+      {
+        name: 'Tim UX Nusantara',
+        description:
+          'Fokus membangun solusi UX inklusif untuk GEMASTIK XVII dengan sprint mingguan fleksibel.',
+        competitionId: gemastik.id,
+        leaderId: dimas.id,
+        openRoles: ['Hacker / Frontend Developer', 'Hustler / Business & Pitch'],
+        requiredSkills: ['UI/UX Design', 'Figma', 'User Research', 'Pitching'],
+        status: 'recruiting',
+      },
+    ])
+    .returning();
+
+  await db.insert(schema.teamJoinRequests).values([
+    {
+      teamId: uxTeam.id,
+      applicantId: nadia.id,
+      role: 'Hacker / AI & Data Scientist',
+      message:
+        'Halo Dimas! Saya tertarik membantu analisis riset pengguna dan prototipe berbasis AI untuk Tim UX Nusantara di GEMASTIK XVII.',
+      status: 'pending',
+    },
+  ]);
+
+  // 7. Hitung skor reputasi dari rata-rata Rapor Kolaborasi
   for (const user of [dimas, sarah, raka, nadia, bima]) {
     const [{ average }] = await db
       .select({ average: avg(schema.peerReviews.rating) })

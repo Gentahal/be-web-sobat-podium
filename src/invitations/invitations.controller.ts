@@ -33,13 +33,13 @@ export class InvitationsController {
     return this.invitationsService.getFormOptions();
   }
 
-  /** US-06: Halaman Inbox milik user yang login (?status=pending) */
+  /** US-06: Halaman Inbox & cek undangan terkirim (?status=pending&type=sent&competitionId=1) */
   @Get(['inbox', 'invitations'])
   getInbox(
     @Query({ schema: inboxQuerySchema }) query: InboxQuery,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.invitationsService.getInbox(user.id, query.status);
+    return this.invitationsService.getInbox(user.id, query);
   }
 
   /** US-06: Kirim undangan formal */
