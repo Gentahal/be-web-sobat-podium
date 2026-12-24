@@ -181,6 +181,10 @@ export class CompetitionsService {
       : competition.requiredSkills;
     const reqSkillsLower = activeSkills.map((s) => s.toLowerCase());
     const roleLower = query.role?.toLowerCase();
+    const matchesSkill = (req: string, skill: string) => {
+      const lower = skill.toLowerCase();
+      return req.includes(lower) || lower.includes(req);
+    };
 
     const recommendations = candidates
       .filter((u) => {
@@ -192,18 +196,10 @@ export class CompetitionsService {
       })
       .map((u) => {
         const matchedSkills = u.skills.filter((skill) =>
-          reqSkillsLower.some(
-            (req) =>
-              req.includes(skill.toLowerCase()) ||
-              skill.toLowerCase().includes(req),
-          ),
+          reqSkillsLower.some((req) => matchesSkill(req, skill)),
         );
         const matchedReqCount = reqSkillsLower.filter((req) =>
-          u.skills.some(
-            (skill) =>
-              req.includes(skill.toLowerCase()) ||
-              skill.toLowerCase().includes(req),
-          ),
+          u.skills.some((skill) => matchesSkill(req, skill)),
         ).length;
         const skillRatio =
           reqSkillsLower.length > 0
