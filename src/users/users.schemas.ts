@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { httpUrl } from '../common/http-url.js';
-import { paginationQuerySchema } from '../common/pagination.js';
 
 function platformUrl(hosts: string[], label: string) {
   return httpUrl(`Format URL ${label} tidak valid`).refine(
@@ -85,17 +84,3 @@ export const changePasswordSchema = z
   });
 
 export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;
-
-export const matchmakingQuerySchema = z.object({
-  skill: z.string().trim().optional(),
-  faculty: z.string().trim().optional(),
-  role: z.string().trim().optional(),
-  search: z.string().trim().optional(),
-  openOnly: z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((v) => v === 'true'),
-  ...paginationQuerySchema,
-});
-
-export type MatchmakingQuery = z.infer<typeof matchmakingQuerySchema>;

@@ -14,6 +14,7 @@ import { CompetitionsModule } from './competitions/competitions.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import * as schema from './database/schema.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
+import { MatchmakingModule } from './matchmaking/matchmaking.module.js';
 import { ReviewsModule } from './reviews/reviews.module.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -74,6 +75,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     CollaborationsModule,
     AuthModule,
+    MatchmakingModule, // sebelum UsersModule: /users/filters harus dicek lebih dulu dari /users/:id
     UsersModule,
     CompetitionsModule,
     InvitationsModule,

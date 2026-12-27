@@ -67,7 +67,8 @@ DATABASE_URL=postgresql://.../sobatpodium_test JWT_SECRET=... npm run test:e2e
 | `auth` | US-01 Login/Signup, refresh token, logout |
 | `dashboard` | US-02 Overview & Empty State (FR-2) |
 | `competitions` | US-03 Aggregator, Countdown (FR-3), bookmark, kelola lomba (organizer) |
-| `users` | US-04 Profil & FR-4 Availability, US-05 Matchmaking |
+| `users` | US-04 Profil & FR-4 Availability |
+| `matchmaking` | US-05 Matchmaking |
 | `invitations` | US-06 Undangan formal & Inbox |
 | `reviews` | US-07 Rapor Kolaborasi |
 | `collaborations` | Model tim (ketua + anggota dari undangan accepted) |
