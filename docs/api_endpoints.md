@@ -383,7 +383,7 @@ Aturan:
 
 ## 4. Matchmaking (`US-05` — `/matchmaking`)
 
-Sumber Kode: [`src/users/users.controller.ts`](../src/users/users.controller.ts). Alias: `/api/users`.
+Sumber Kode: [`src/matchmaking/matchmaking.controller.ts`](../src/matchmaking/matchmaking.controller.ts). Alias: `/api/users`.
 
 ### 4.1. Cari Rekan Tim — 🔒 Login
 `GET /api/matchmaking`

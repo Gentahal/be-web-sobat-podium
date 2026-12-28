@@ -7,7 +7,6 @@ import {
 import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { desc, eq, inArray } from 'drizzle-orm';
-import { paginate } from '../common/pagination.js';
 import { isExpired } from '../common/urgency.js';
 import {
   toAuthUser,
@@ -19,16 +18,9 @@ import * as schema from '../database/schema.js';
 import type { DrizzleDb } from '../database/types.js';
 import type {
   ChangePasswordDto,
-  MatchmakingQuery,
   UpdatePortfolioDto,
   UpdateProfileDto,
 } from './users.schemas.js';
-
-function matchesAll(value: string, query?: string) {
-  return (
-    !query || query === 'semua' || query === 'all' || value.includes(query)
-  );
-}
 
 function dedupeSkills(skills: string[]): string[] {
   const seen = new Set<string>();
@@ -51,93 +43,6 @@ export class UsersService {
     private readonly passwordHasher: PasswordHasher,
     private readonly tokens: TokenService,
   ) {}
-
-  async findAllForMatchmaking(query: MatchmakingQuery, viewer: AuthUser) {
-    const rows = await this.db
-      .select()
-      .from(schema.users)
-      .orderBy(
-        desc(schema.users.openToCollaborate),
-        desc(schema.users.reputationScore),
-      );
-
-    const skill = query.skill?.toLowerCase();
-    const faculty = query.faculty?.toLowerCase();
-    const role = query.role?.toLowerCase();
-    const search = query.search?.toLowerCase();
-
-    const filtered = rows
-      .filter((u) => u.id !== viewer.id)
-      .filter((u) => {
-        if (query.openOnly && !u.openToCollaborate) {
-          return false;
-        }
-        if (!matchesAll(u.faculty.toLowerCase(), faculty)) {
-          return false;
-        }
-        if (!matchesAll((u.roleTitle ?? '').toLowerCase(), role)) {
-          return false;
-        }
-        if (
-          skill &&
-          skill !== 'semua' &&
-          skill !== 'all' &&
-          !u.skills.some((s) => s.toLowerCase().includes(skill))
-        ) {
-          return false;
-        }
-        if (search) {
-          const haystack = [
-            u.name,
-            u.faculty,
-            u.major ?? '',
-            u.roleTitle ?? '',
-            u.bio ?? '',
-            ...u.skills,
-          ]
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(search)) {
-            return false;
-          }
-        }
-        return true;
-      })
-      .map((u) => toPublicUser(u));
-
-    return paginate(filtered, query.page, query.limit);
-  }
-
-  async getMatchmakingFilterOptions() {
-    const rows = await this.db
-      .select({
-        faculty: schema.users.faculty,
-        skills: schema.users.skills,
-        roleTitle: schema.users.roleTitle,
-      })
-      .from(schema.users);
-    const faculties = new Set<string>();
-    const skillsMap = new Map<string, string>();
-    const roles = new Set<string>();
-    for (const user of rows) {
-      faculties.add(user.faculty);
-      for (const s of user.skills) {
-        const key = s.toLowerCase();
-        if (!skillsMap.has(key)) {
-          skillsMap.set(key, s);
-        }
-      }
-      if (user.roleTitle) {
-        roles.add(user.roleTitle);
-      }
-    }
-    return {
-      faculties: [...faculties].sort(),
-      skills: [...skillsMap.values()].sort((a, b) => a.localeCompare(b)),
-      roleGroups: ['Hustler', 'Hacker', 'Hipster'],
-      roles: [...roles].sort(),
-    };
-  }
 
   private async findRow(userId: number) {
     const [user] = await this.db

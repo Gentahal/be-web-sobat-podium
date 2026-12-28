@@ -6,7 +6,6 @@ import {
   ParseIntPipe,
   Patch,
   Put,
-  Query,
 } from '@nestjs/common';
 import { Authenticate, CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -14,13 +13,11 @@ import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../common/user.serializer.js';
 import {
   changePasswordSchema,
-  matchmakingQuerySchema,
   toggleAvailabilitySchema,
   updatePortfolioSchema,
   updateProfileSchema,
   updateSkillsSchema,
   type ChangePasswordDto,
-  type MatchmakingQuery,
   type ToggleAvailabilityDto,
   type UpdatePortfolioDto,
   type UpdateProfileDto,
@@ -33,21 +30,6 @@ const PASSWORD_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
 @Controller()
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
-
-  @Can.Anyone()
-  @Get(['matchmaking', 'users'])
-  findAll(
-    @Query({ schema: matchmakingQuerySchema }) query: MatchmakingQuery,
-    @CurrentUser() user: AuthUser,
-  ) {
-    return this.usersService.findAllForMatchmaking(query, user);
-  }
-
-  @Can.Anyone()
-  @Get(['matchmaking/filters', 'users/filters'])
-  getFilterOptions() {
-    return this.usersService.getMatchmakingFilterOptions();
-  }
 
   @Can.Anyone()
   @Get(['profil/me', 'users/me'])

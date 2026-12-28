@@ -16,10 +16,10 @@ import {
   inboxQuerySchema,
   respondInvitationSchema,
 } from '../invitations/invitations.schemas.js';
+import { matchmakingQuerySchema } from '../matchmaking/matchmaking.schemas.js';
 import { createPeerReviewSchema } from '../reviews/reviews.schemas.js';
 import {
   changePasswordSchema,
-  matchmakingQuerySchema,
   toggleAvailabilitySchema,
   updatePortfolioSchema,
   updateProfileSchema,
